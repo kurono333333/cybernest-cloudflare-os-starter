@@ -83,6 +83,10 @@ export type KnowledgeBronzeWrite = {
   validateCandidate(input: unknown): Promise<unknown>;
   apply(input: unknown): Promise<unknown>;
   cancel(input: unknown): Promise<unknown>;
+  saveWorkNote?(input: unknown): Promise<unknown>;
+  workNoteStatus?(input: unknown): Promise<unknown>;
+  openWorkNote?(input: unknown): Promise<unknown>;
+  recallWorkWiki?(input: unknown): Promise<unknown>;
 };
 type KnowledgeGoldRoles = "absent" | "installed" | "incompatible";
 export type KnowledgeSourceReader = {
@@ -90,6 +94,8 @@ export type KnowledgeSourceReader = {
     managerId: string,
   ): typeof KNOWLEDGE_SOURCE_READ_CONTRACT | Promise<typeof KNOWLEDGE_SOURCE_READ_CONTRACT>;
   verifySource(input: unknown): Promise<unknown>;
+  freezeWorkNote?(workspace:string,chat:number,draft:unknown):Promise<{operation:string;receipt?:{note:string;version:string;generation:number}}>;
+  acknowledgeWorkNote?(workspace:string,chat:number,operation:string,receipt:{note:string;version:string;generation:number}):Promise<void>;
 };
 export type KnowledgeBronzeRoles = Readonly<{
   writer: "absent" | "installed" | "incompatible";
@@ -99,8 +105,21 @@ type KnowledgeBronzeCapabilities = Readonly<{
   writer: KnowledgeBronzeWrite;
   sourceReader: KnowledgeSourceReader;
 }>;
+type WorkWikiUse={query:{scenes:string[];topics:string[]};signature:string};
+async function workWikiUse(query:unknown,envelope:unknown):Promise<WorkWikiUse|null> {
+  if (!rec(envelope) || envelope.ok!==true || !rec(envelope.value)) throw err("dependency_unavailable");
+  if (envelope.value.match===null) return null;
+  const match=envelope.value.match;
+  if (!rec(match) || typeof match.text!=="string" || typeof match.section!=="string" || !rec(match.source) ||
+      !rec(query) || !Array.isArray(query.scenes) || !Array.isArray(query.topics) ||
+      !query.scenes.every(s=>typeof s==="string") || !query.topics.every(s=>typeof s==="string")) throw err("integrity_failure");
+  const signature=await sha256Hex(new TextEncoder().encode(JSON.stringify([match.section,match.source.note,match.source.version,match.source.experience,match.text])));
+  return {query:{scenes:query.scenes,topics:query.topics},signature};
+}
 type KnowledgeActionQueue = ApprovalQueue & {
   getWorkspaceId(): string | Promise<string>;
+  getWorkNoteChat(): number | Promise<number>;
+  rememberWorkWiki(use:WorkWikiUse):void|Promise<void>;
 };
 type KnowledgeSourceSelector =
   | Readonly<{ kind: "chat_message"; chatId: number; sequence: number }>
@@ -2138,6 +2157,7 @@ export class KnowledgeSession extends RpcTarget {
   readonly #proposeGoldJobControl: KnowledgeSessionProposal;
   readonly #proposeGoldPageEdit: KnowledgeSessionGoldPageEditProposal;
   readonly #proposeGoldCleanRequest: KnowledgeSessionGoldCleanRequestProposal;
+  readonly #workNotes?: (action:"save"|"status"|"wiki", input:unknown)=>Promise<unknown>;
   #disposed = false;
 
   constructor(
@@ -2148,6 +2168,7 @@ export class KnowledgeSession extends RpcTarget {
     proposeGoldJobControl: KnowledgeSessionProposal,
     proposeGoldPageEdit: KnowledgeSessionGoldPageEditProposal,
     proposeGoldCleanRequest: KnowledgeSessionGoldCleanRequestProposal,
+    workNotes?: (action:"save"|"status"|"wiki", input:unknown)=>Promise<unknown>,
   ) {
     super();
     this.#q = q;
@@ -2157,6 +2178,20 @@ export class KnowledgeSession extends RpcTarget {
     this.#proposeGoldJobControl = proposeGoldJobControl;
     this.#proposeGoldPageEdit = proposeGoldPageEdit;
     this.#proposeGoldCleanRequest = proposeGoldCleanRequest;
+    this.#workNotes = workNotes;
+  }
+
+  async recordWorkNote(input:unknown) {
+    if (this.#disposed || !this.#workNotes) throw err("dependency_unavailable");
+    return this.#workNotes("save",input);
+  }
+  async workNoteStatus(input:unknown) {
+    if (this.#disposed || !this.#workNotes) throw err("dependency_unavailable");
+    return this.#workNotes("status",input);
+  }
+  async recallWorkWiki(input:unknown) {
+    if (this.#disposed || !this.#workNotes) throw err("dependency_unavailable");
+    return this.#workNotes("wiki",input);
   }
 
   async proposeArticle(input: unknown): Promise<
@@ -3841,6 +3876,40 @@ export class CustomGatekeeper
         (input) => this.#proposeGoldJobControl(queue, account, managerId, input),
         (input) => this.#proposeGoldPageEdit(queue, account, managerId, input),
         (input) => this.#proposeGoldCleanReplacement(queue, account, managerId, input),
+        async (action,input) => {
+          const chat = await queue.getWorkNoteChat();
+          if (action === "wiki" || action === "status") {
+            await queue.authorizeObservation(observation(
+              action === "wiki" ? "Read published work Wiki" : "Check work note receipt",
+              action === "wiki" ? "Read a current section with its sources." : "Read the status of the requested save.",
+            ));
+          }
+          const {writer,sourceReader}=await account.getBronzeCapabilities(managerId);
+          if (action==="wiki") {
+            if (!writer.recallWorkWiki) throw err("dependency_unavailable");
+            const result:unknown=await writer.recallWorkWiki(input);
+            const use=await workWikiUse(input,result);
+            if (use) await queue.rememberWorkWiki(use);
+            return result;
+          }
+          if (action==="status") {
+            if (!writer.workNoteStatus) throw err("dependency_unavailable");
+            return writer.workNoteStatus(input);
+          }
+          if (!sourceReader.freezeWorkNote || !sourceReader.acknowledgeWorkNote || !writer.workNoteStatus || !writer.saveWorkNote) throw err("dependency_unavailable");
+          const workspace=await queue.getWorkspaceId();
+          const draft=await sourceReader.freezeWorkNote(workspace,chat,input);
+          const prior: unknown = await writer.workNoteStatus({operation:draft.operation});
+          if (!rec(prior) || prior.ok!==true || !rec(prior.value)) throw err("result_unknown");
+          const receipt: unknown = prior.value.status==="not_found" || prior.value.status==="pending" ?
+            (draft.receipt?prior:await writer.saveWorkNote(draft)):prior;
+          if (rec(receipt) && receipt.ok===true && rec(receipt.value) && receipt.value.status==="saved" &&
+              typeof receipt.value.note==="string" && typeof receipt.value.version==="string" && typeof receipt.value.generation==="number") {
+            const {note,version,generation}=receipt.value;
+            await sourceReader.acknowledgeWorkNote(workspace,chat,draft.operation,{note,version,generation});
+          }
+          return {operation:draft.operation,receipt};
+        },
       );
     } catch (cause) {
       try {
@@ -5115,7 +5184,7 @@ export class CustomGatekeeper
         id: "knowledge-base",
         title: "Knowledge Base",
         description:
-          "Available. Use list, search, and read to inspect Knowledge pages, or proposeArticle to request an owner-reviewed article save.",
+          "Use recallWorkWiki for current published work experience and citations. Use recordWorkNote when the owner explicitly asks to save, correct, or withdraw their work. Use workNoteStatus to check the receipt.",
       },
     ]);
   }
@@ -5158,6 +5227,21 @@ export class CustomAccount extends WorkerEntrypoint<Cloudflare.Env> implements G
     );
     return contract === KNOWLEDGE_READ_CONTRACT ? "bound" : "incompatible";
   }
+  @skipRpcValidation() async checkOwnerWorkWiki(managerId:string,use:WorkWikiUse):Promise<boolean> {
+    if (validateProps(this.ctx.props).managerId!==managerId) throw err("permission_denied");
+    const {writer}=await this.ctx.exports.KnowledgeAccountAccess.getByName(managerId).getBronzeCapabilities(managerId);
+    if (!writer.recallWorkWiki) throw err("dependency_unavailable");
+    const current=await workWikiUse(use.query,await writer.recallWorkWiki(use.query));
+    return current?.signature===use.signature;
+  }
+
+  @skipRpcValidation() async openOwnerWorkNote(managerId:string,note:string,version:string):Promise<unknown> {
+    if (validateProps(this.ctx.props).managerId!==managerId) throw err("permission_denied");
+    const {writer}=await this.ctx.exports.KnowledgeAccountAccess.getByName(managerId).getBronzeCapabilities(managerId);
+    if (!writer.openWorkNote) throw err("dependency_unavailable");
+    return writer.openWorkNote({note,version});
+  }
+
   @skipRpcValidation() async inspectBronzeRoles(
     managerIdValue: string,
   ): Promise<KnowledgeBronzeRoles> {
@@ -5279,6 +5363,17 @@ export class GatekeeperVendor extends WorkerEntrypoint<Cloudflare.Env> {
   }
 }
 export type KnowledgeBase = {
+  /** On the owner's explicit request to preserve this work, identify the actual directive and write a Markdown note. Quoted dialogue, drafts and requests to edit an asset do not authorize recording. Ask if the intended scope is unclear. Every substantive passage maps to its original message or immutable artifact. Attribute decisions and reasons to the person who actually said them, including AI proposals and unknown reasons. Offsets use JavaScript string indices. */
+  recordWorkNote(input: {
+    instructionSequence:number; directive:string; messageSequences:number[]; markdown:string;
+    experiences:{ref:string;parts:{key:string;kind:"condition"|"decision"|"reason"|"exception"|"fact"|"proposal"|"unknown";actor:"user"|"assistant"|"artifact"|"unknown";text:string;search:string;start:number;end:number;sources:({kind:"message";ref:string;start:number;end:number}|{kind:"artifact";ref:string;version:string;location:string;start:number;end:number})[]}[];scenes:{term:string;partKeys:string[]}[];topics:{term:string;partKeys:string[]}[]}[];
+    attachmentSelectors?:{sequence:number;id:string;version:string;location:string}[];
+    mode?:"withdraw"|"feedback";review?:{section:string;generation:number};correction?:{note:string;baseVersion:string};separate?:boolean;
+  }):Promise<unknown>;
+  /** Read a prior operation status after reconnecting. */
+  workNoteStatus(input:{operation:string}):Promise<unknown>;
+  /** Use a published experience for the current scene and topic. */
+  recallWorkWiki(input:{scenes:string[];topics:string[]}):Promise<unknown>;
   list(input: KnowledgeListInput): Promise<KnowledgeListResult>;
   search(input: KnowledgeSearchInput): Promise<KnowledgeSearchResult>;
   read(input: KnowledgeReadInput): Promise<KnowledgeReadResult>;
