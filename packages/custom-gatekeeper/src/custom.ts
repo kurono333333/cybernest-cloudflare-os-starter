@@ -5217,7 +5217,7 @@ export class CustomGatekeeper
         id: "knowledge-base",
         title: "Knowledge Base",
         description:
-          "List or search the private Knowledge Base through the connected session.",
+          "Available. Use list, search, and read to inspect Knowledge pages, or proposeArticle to request an owner-reviewed article save.",
       },
     ]);
   }

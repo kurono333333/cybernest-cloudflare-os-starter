@@ -923,7 +923,7 @@ describe("S14 actual Worker/DO/RPC integration", () => {
       id: "knowledge-base",
       title: "Knowledge Base",
       description:
-        "Use recallWorkWiki for current published work experience and citations. Use recordWorkNote when the owner explicitly asks to save, correct, or withdraw their work. Use workNoteStatus to check the receipt.",
+        "Available. Use list, search, and read to inspect Knowledge pages, or proposeArticle to request an owner-reviewed article save.",
     });
     expect(await factory().runObserverRejection()).toMatch(/private/i);
   });
@@ -1329,7 +1329,7 @@ describe("D04 private Knowledge reader integration (test-first)", () => {
         id: "knowledge-base",
         title: "Knowledge Base",
         description:
-          "Use recallWorkWiki for current published work experience and citations. Use recordWorkNote when the owner explicitly asks to save, correct, or withdraw their work. Use workNoteStatus to check the receipt.",
+          "Available. Use list, search, and read to inspect Knowledge pages, or proposeArticle to request an owner-reviewed article save.",
       },
     ]);
     expect(JSON.stringify(result.catalog)).not.toContain("Private Knowledge fixture");
