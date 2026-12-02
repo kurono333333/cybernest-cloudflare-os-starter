@@ -19,6 +19,7 @@
     }
   ],
   "vars": {
+    "CYBERNEST_01_WORK_NOTES_ENABLED": "false",
     "CUSTOM_NAME": "Example organization",
     "CUSTOM_MESSAGE": "Replace this with information useful to your organization."
   },

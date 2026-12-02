@@ -16,7 +16,7 @@ import type {
   VendorDescription,
   ResourceDescription,
 } from "@gadgets/workshop-shared/gatekeeper";
-import TYPES_CODE from "./types-code.js";
+import TYPES_CODE, {WORK_NOTE_TYPES_CODE} from "./types-code.js";
 const CUSTOM_ICON = {
   url:
     "data:image/svg+xml," +
@@ -2148,6 +2148,28 @@ const privateDependencyFailure = (cause: unknown): Error => {
   return error;
 };
 
+type WorkNoteAction = (action:"save"|"status"|"wiki",input:unknown)=>Promise<unknown>;
+type WorkWikiApi = Pick<KnowledgeBase,"recordWorkNote"|"workNoteStatus"|"recallWorkWiki">;
+
+@validateRpc()
+class WorkWikiSession extends RpcTarget implements WorkWikiApi {
+  #disposed=false;
+  readonly #queue:RpcStub<KnowledgeActionQueue>;
+  readonly #dispatch:WorkNoteAction;
+  constructor(queue:RpcStub<KnowledgeActionQueue>,dispatch:WorkNoteAction){super();this.#queue=queue;this.#dispatch=dispatch;}
+  #call(action:"save"|"status"|"wiki",input:unknown) {
+    if(this.#disposed) throw err("dependency_unavailable");
+    return this.#dispatch(action,input);
+  }
+  recordWorkNote(input:unknown){return this.#call("save",input);}
+  workNoteStatus(input:unknown){return this.#call("status",input);}
+  recallWorkWiki(input:unknown){return this.#call("wiki",input);}
+  [Symbol.dispose](){
+    if(!this.#disposed) this.#queue[Symbol.dispose]?.();
+    this.#disposed=true;
+  }
+}
+
 @validateRpc()
 export class KnowledgeSession extends RpcTarget {
   readonly #q: RpcStub<KnowledgeActionQueue>;
@@ -3071,7 +3093,7 @@ export class KnowledgeAccountAccess extends DurableObject<Cloudflare.Env> {
 @validateRpc()
 export class CustomGatekeeper
   extends DurableObject<Cloudflare.Env, Props>
-  implements Gatekeeper<KnowledgeBase>
+  implements Gatekeeper<KnowledgeBase | WorkWikiApi>
 {
   readonly #bronzeApplies = new Map<number, Promise<void>>();
 
@@ -3857,26 +3879,17 @@ export class CustomGatekeeper
     };
   }
   async getTypeScriptTypes(): Promise<string> {
-    return TYPES_CODE;
+    return this.env.CYBERNEST_01_WORK_NOTES_ENABLED==="true" ? WORK_NOTE_TYPES_CODE : TYPES_CODE;
   }
   async getAutoApprovableActions(): Promise<[]> {
     return [];
   }
   async startSession(q: RpcStub<ApprovalQueue>) {
     const account = this.#accountAccess();
-    const access = validateStub<Access>(await account.getAccess());
     const queue = q.dup() as RpcStub<KnowledgeActionQueue>;
     const managerId = validateProps(this.ctx.props).managerId;
     try {
-      return new KnowledgeSession(
-        queue,
-        access,
-        (input) => this.#proposeArticle(queue, account, managerId, input),
-        (input) => this.#proposeArticlePolicy(queue, account, managerId, input),
-        (input) => this.#proposeGoldJobControl(queue, account, managerId, input),
-        (input) => this.#proposeGoldPageEdit(queue, account, managerId, input),
-        (input) => this.#proposeGoldCleanReplacement(queue, account, managerId, input),
-        async (action,input) => {
+      const workNotes:WorkNoteAction = async (action,input) => {
           const chat = await queue.getWorkNoteChat();
           if (action === "wiki" || action === "status") {
             await queue.authorizeObservation(observation(
@@ -3915,7 +3928,18 @@ export class CustomGatekeeper
             await sourceReader.acknowledgeWorkNote(workspace,chat,draft.operation,{note,version,generation});
           }
           return {operation:draft.operation,receipt};
-        },
+        };
+      if (this.env.CYBERNEST_01_WORK_NOTES_ENABLED === "true") return new WorkWikiSession(queue,workNotes);
+      const access = validateStub<Access>(await account.getAccess());
+      return new KnowledgeSession(
+        queue,
+        access,
+        (input) => this.#proposeArticle(queue, account, managerId, input),
+        (input) => this.#proposeArticlePolicy(queue, account, managerId, input),
+        (input) => this.#proposeGoldJobControl(queue, account, managerId, input),
+        (input) => this.#proposeGoldPageEdit(queue, account, managerId, input),
+        (input) => this.#proposeGoldCleanReplacement(queue, account, managerId, input),
+        workNotes,
       );
     } catch (cause) {
       try {
@@ -5185,12 +5209,15 @@ export class CustomGatekeeper
     // Catalogs are included in every chat prompt and cannot carry manager-private metadata that
     // would require observer authorization. The singleton name and generic list hint are safe;
     // actual Knowledge summaries remain behind the session's authorized read operations.
+    if(this.env.CYBERNEST_01_WORK_NOTES_ENABLED === "true") return boundAgentCatalog([{
+      id:"work-note-wiki",title:"作業メモのWiki",description:"Use recallWorkWiki for published experience and citations. Use recordWorkNote on an explicit owner request. Check delivery with workNoteStatus."
+    }]);
     return boundAgentCatalog([
       {
         id: "knowledge-base",
         title: "Knowledge Base",
         description:
-          "Use recallWorkWiki for current published work experience and citations. Use recordWorkNote when the owner explicitly asks to save, correct, or withdraw their work. Use workNoteStatus to check the receipt.",
+          "List or search the private Knowledge Base through the connected session.",
       },
     ]);
   }
@@ -5319,7 +5346,7 @@ export class CustomAccount extends WorkerEntrypoint<Cloudflare.Env> implements G
     const access = this.ctx.exports.KnowledgeAccountAccess.getByName(managerIdValue);
     await access.bindGoldPageController(managerIdValue, controller);
   }
-  async getSingletonGatekeeperClass(): Promise<DurableObjectClass<Gatekeeper<KnowledgeBase>>> {
+  async getSingletonGatekeeperClass(): Promise<DurableObjectClass<Gatekeeper<KnowledgeBase | WorkWikiApi>>> {
     return this.ctx.exports.CustomGatekeeper({ props: validateProps(this.ctx.props) });
   }
   async getSupportedResources(): Promise<SupportedResource[]> {
@@ -5375,7 +5402,7 @@ export class GatekeeperVendor extends WorkerEntrypoint<Cloudflare.Env> {
     return [];
   }
   async getTypeScriptTypes(): Promise<string> {
-    return TYPES_CODE;
+    return this.env.CYBERNEST_01_WORK_NOTES_ENABLED==="true" ? WORK_NOTE_TYPES_CODE : TYPES_CODE;
   }
 }
 export type KnowledgeBase = {
