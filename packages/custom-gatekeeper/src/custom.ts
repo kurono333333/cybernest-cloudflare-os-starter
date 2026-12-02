@@ -94,7 +94,7 @@ export type KnowledgeSourceReader = {
     managerId: string,
   ): typeof KNOWLEDGE_SOURCE_READ_CONTRACT | Promise<typeof KNOWLEDGE_SOURCE_READ_CONTRACT>;
   verifySource(input: unknown): Promise<unknown>;
-  freezeWorkNote?(workspace:string,chat:number,draft:unknown):Promise<{operation:string;receipt?:{note:string;version:string;generation:number}}>;
+  freezeWorkNote?(workspace:string,chat:number,draft:unknown):Promise<{operation:string;note?:string;baseVersion?:string|null;mode?:"withdraw"|"feedback";receipt?:{note:string;version:string;generation:number}}>;
   acknowledgeWorkNote?(workspace:string,chat:number,operation:string,receipt:{note:string;version:string;generation:number}):Promise<void>;
 };
 export type KnowledgeBronzeRoles = Readonly<{
@@ -3899,6 +3899,12 @@ export class CustomGatekeeper
           if (!sourceReader.freezeWorkNote || !sourceReader.acknowledgeWorkNote || !writer.workNoteStatus || !writer.saveWorkNote) throw err("dependency_unavailable");
           const workspace=await queue.getWorkspaceId();
           const draft=await sourceReader.freezeWorkNote(workspace,chat,input);
+          if (draft.mode==="withdraw" && !draft.receipt) {
+            if (!draft.note || !draft.baseVersion) throw err("invalid_input");
+            const params=new URLSearchParams({workspace,chat:String(chat),operation:draft.operation});
+            return {operation:draft.operation,status:"awaiting_owner_confirmation",
+              url:"/knowledge/notes/"+encodeURIComponent(draft.note)+"/versions/"+encodeURIComponent(draft.baseVersion)+"?"+params.toString()};
+          }
           const prior: unknown = await writer.workNoteStatus({operation:draft.operation});
           if (!rec(prior) || prior.ok!==true || !rec(prior.value)) throw err("result_unknown");
           const receipt: unknown = prior.value.status==="not_found" || prior.value.status==="pending" ?
@@ -5235,6 +5241,16 @@ export class CustomAccount extends WorkerEntrypoint<Cloudflare.Env> implements G
     return current?.signature===use.signature;
   }
 
+  @skipRpcValidation() async commitOwnerWithdrawal(managerId:string,draft:unknown,confirmed:boolean):Promise<unknown> {
+    if (validateProps(this.ctx.props).managerId!==managerId) throw err("permission_denied");
+    if (!rec(draft) || draft.mode!=="withdraw" || typeof draft.operation!=="string") throw err("invalid_input");
+    const {writer}=await this.ctx.exports.KnowledgeAccountAccess.getByName(managerId).getBronzeCapabilities(managerId);
+    if (!writer.workNoteStatus || !writer.saveWorkNote) throw err("dependency_unavailable");
+    const prior:unknown=await writer.workNoteStatus({operation:draft.operation});
+    if (!rec(prior) || prior.ok!==true || !rec(prior.value)) throw err("result_unknown");
+    return confirmed===true && (prior.value.status==="not_found" || prior.value.status==="pending") ? writer.saveWorkNote(draft) : prior;
+  }
+
   @skipRpcValidation() async openOwnerWorkNote(managerId:string,note:string,version:string):Promise<unknown> {
     if (validateProps(this.ctx.props).managerId!==managerId) throw err("permission_denied");
     const {writer}=await this.ctx.exports.KnowledgeAccountAccess.getByName(managerId).getBronzeCapabilities(managerId);
@@ -5363,11 +5379,11 @@ export class GatekeeperVendor extends WorkerEntrypoint<Cloudflare.Env> {
   }
 }
 export type KnowledgeBase = {
-  /** On the owner's explicit request to preserve this work, identify the actual directive and write a Markdown note. Quoted dialogue, drafts and requests to edit an asset do not authorize recording. Ask if the intended scope is unclear. Every substantive passage maps to its original message or immutable artifact. Attribute decisions and reasons to the person who actually said them, including AI proposals and unknown reasons. Offsets use JavaScript string indices. */
+  /** On the owner's explicit request to preserve this work, identify the actual directive and write a Markdown note. Quoted dialogue, drafts and requests to edit an asset do not authorize recording. Ask if the intended scope is unclear. Every substantive passage maps to its original message or immutable artifact. Attribute decisions and reasons to the person who actually said them, including AI proposals and unknown reasons. Offsets use JavaScript string indices. For a fact observed in an image, quote the observation and cite the same immutable attachment and rectangle, using integer edges from 0 to 10000 on each axis. */
   recordWorkNote(input: {
     instructionSequence:number; directive:string; messageSequences:number[]; markdown:string;
-    experiences:{ref:string;parts:{key:string;kind:"condition"|"decision"|"reason"|"exception"|"fact"|"proposal"|"unknown";actor:"user"|"assistant"|"artifact"|"unknown";text:string;search:string;start:number;end:number;sources:({kind:"message";ref:string;start:number;end:number}|{kind:"artifact";ref:string;version:string;location:string;start:number;end:number})[]}[];scenes:{term:string;partKeys:string[]}[];topics:{term:string;partKeys:string[]}[]}[];
-    attachmentSelectors?:{sequence:number;id:string;version:string;location:string}[];
+    experiences:{ref:string;parts:{key:string;kind:"condition"|"decision"|"reason"|"exception"|"fact"|"proposal"|"unknown";actor:"user"|"assistant"|"artifact"|"unknown";text:string;search:string;start:number;end:number;choice?:{subject:string;action:string;polarity:"positive"|"negative";value:string};sources:({kind:"message";ref:string;start:number;end:number}|{kind:"artifact";ref:string;version:string;location:string;region?:{left:number;top:number;right:number;bottom:number};start:number;end:number}|{kind:"wiki";ref:string;section:string;dependencies:{note:string;version:string}[]})[]}[];scenes:{term:string;partKeys:string[]}[];topics:{term:string;partKeys:string[]}[]}[];
+    attachmentSelectors?:{sequence:number;id:string;version:string;location:string;region?:{left:number;top:number;right:number;bottom:number};observation?:string}[];
     mode?:"withdraw"|"feedback";review?:{section:string;generation:number};correction?:{note:string;baseVersion:string};separate?:boolean;
   }):Promise<unknown>;
   /** Read a prior operation status after reconnecting. */

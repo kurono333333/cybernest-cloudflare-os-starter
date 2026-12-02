@@ -1516,7 +1516,7 @@ const compatibilityFlags = [
 function workerHyperdriveUrl(connectionString) {
   assertLocalPostgresConnectionString(connectionString);
   const url = new URL(connectionString);
-  url.password = "cybernest-local-hyperdrive-only";
+  if (!url.password) url.password = "cybernest-local-hyperdrive-only";
   return url.toString();
 }
 
