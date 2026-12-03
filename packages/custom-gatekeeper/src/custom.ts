@@ -87,6 +87,7 @@ export type KnowledgeBronzeWrite = {
   workNoteStatus?(input: unknown): Promise<unknown>;
   openWorkNote?(input: unknown): Promise<unknown>;
   recallWorkWiki?(input: unknown): Promise<unknown>;
+  verifyWorkWikiUse?(input: unknown): Promise<unknown>;
 };
 type KnowledgeGoldRoles = "absent" | "installed" | "incompatible";
 export type KnowledgeSourceReader = {
@@ -105,16 +106,23 @@ type KnowledgeBronzeCapabilities = Readonly<{
   writer: KnowledgeBronzeWrite;
   sourceReader: KnowledgeSourceReader;
 }>;
-type WorkWikiUse={query:{scenes:string[];topics:string[]};signature:string};
-async function workWikiUse(query:unknown,envelope:unknown):Promise<WorkWikiUse|null> {
+type WorkWikiUse={query:{scenes:string[];topics:string[]};signature:string;material?:{source:{note:string;version:string;experience:string;url:string};text?:string;section?:string;status?:string;parts?:{key:string;kind:string;actor:string;ref:string}[]}};
+async function workWikiUses(query:unknown,envelope:unknown):Promise<WorkWikiUse[]> {
   if (!rec(envelope) || envelope.ok!==true || !rec(envelope.value)) throw err("dependency_unavailable");
-  if (envelope.value.match===null) return null;
-  const match=envelope.value.match;
-  if (!rec(match) || typeof match.text!=="string" || typeof match.section!=="string" || !rec(match.source) ||
-      !rec(query) || !Array.isArray(query.scenes) || !Array.isArray(query.topics) ||
-      !query.scenes.every(s=>typeof s==="string") || !query.topics.every(s=>typeof s==="string")) throw err("integrity_failure");
-  const signature=await sha256Hex(new TextEncoder().encode(JSON.stringify([match.section,match.source.note,match.source.version,match.source.experience,match.text])));
-  return {query:{scenes:query.scenes,topics:query.topics},signature};
+  if (!rec(query) || !Array.isArray(query.scenes) || !Array.isArray(query.topics) || !query.scenes.every(s=>typeof s==="string") || !query.topics.every(s=>typeof s==="string")) throw err("invalid_input");
+  const value=envelope.value;
+  const items:unknown[]=[...(value.match ? [value.match] : []),...(Array.isArray(value.recent)?value.recent:[])];
+  const uses:WorkWikiUse[]=[];
+  for(const item of items){
+    if(!rec(item)||!rec(item.source))throw err("integrity_failure");
+    const source=item.source;
+    if(!["note","version","experience","url"].every(k=>typeof source[k]==="string") ||
+       !(typeof item.section==="string" && typeof item.text==="string" || item.status==="未整理" && Array.isArray(item.parts)))throw err("integrity_failure");
+    const material=item as NonNullable<WorkWikiUse["material"]>;
+    const signature=await sha256Hex(new TextEncoder().encode(JSON.stringify(material)));
+    uses.push({query:{scenes:query.scenes,topics:query.topics},signature,material});
+  }
+  return uses;
 }
 type KnowledgeActionQueue = ApprovalQueue & {
   getWorkspaceId(): string | Promise<string>;
@@ -3893,16 +3901,15 @@ export class CustomGatekeeper
           const chat = await queue.getWorkNoteChat();
           if (action === "wiki" || action === "status") {
             await queue.authorizeObservation(observation(
-              action === "wiki" ? "Read published work Wiki" : "Check work note receipt",
-              action === "wiki" ? "Read a current section with its sources." : "Read the status of the requested save.",
+              action === "wiki" ? "Read personal Wiki and recent work notes" : "Check work note receipt",
+              action === "wiki" ? "Read the published section and relevant recent notes with their sources." : "Read the status of the requested save.",
             ));
           }
           const {writer,sourceReader}=await account.getBronzeCapabilities(managerId);
           if (action==="wiki") {
             if (!writer.recallWorkWiki) throw err("dependency_unavailable");
             const result:unknown=await writer.recallWorkWiki(input);
-            const use=await workWikiUse(input,result);
-            if (use) await queue.rememberWorkWiki(use);
+            for(const use of await workWikiUses(input,result)) await queue.rememberWorkWiki(use);
             return result;
           }
           if (action==="status") {
@@ -5210,7 +5217,7 @@ export class CustomGatekeeper
     // would require observer authorization. The singleton name and generic list hint are safe;
     // actual Knowledge summaries remain behind the session's authorized read operations.
     if(this.env.CYBERNEST_01_WORK_NOTES_ENABLED === "true") return boundAgentCatalog([{
-      id:"work-note-wiki",title:"作業メモのWiki",description:"Use recallWorkWiki for published experience and citations. Use recordWorkNote on an explicit owner request. Check delivery with workNoteStatus."
+      id:"work-note-wiki",title:"作業メモのWiki",description:"Use recallWorkWiki for published Wiki sections and recent unintegrated notes with source links, including before the first publication. Use recordWorkNote on an explicit owner request. Check delivery with workNoteStatus."
     }]);
     return boundAgentCatalog([
       {
@@ -5263,9 +5270,10 @@ export class CustomAccount extends WorkerEntrypoint<Cloudflare.Env> implements G
   @skipRpcValidation() async checkOwnerWorkWiki(managerId:string,use:WorkWikiUse):Promise<boolean> {
     if (validateProps(this.ctx.props).managerId!==managerId) throw err("permission_denied");
     const {writer}=await this.ctx.exports.KnowledgeAccountAccess.getByName(managerId).getBronzeCapabilities(managerId);
-    if (!writer.recallWorkWiki) throw err("dependency_unavailable");
-    const current=await workWikiUse(use.query,await writer.recallWorkWiki(use.query));
-    return current?.signature===use.signature;
+    if(!writer.verifyWorkWikiUse)throw err("dependency_unavailable");
+    const result:unknown=await writer.verifyWorkWikiUse(use.material??{signature:use.signature});
+    if(!rec(result)||result.ok!==true||typeof result.value!=="boolean")throw err("dependency_unavailable");
+    return result.value;
   }
 
   @skipRpcValidation() async commitOwnerWithdrawal(managerId:string,draft:unknown,confirmed:boolean):Promise<unknown> {
@@ -5409,13 +5417,13 @@ export type KnowledgeBase = {
   /** On the owner's explicit request to preserve this work, identify the actual directive and write a Markdown note. Quoted dialogue, drafts and requests to edit an asset do not authorize recording. Ask if the intended scope is unclear. Every substantive passage maps to its original message or immutable artifact. Attribute decisions and reasons to the person who actually said them, including AI proposals and unknown reasons. Offsets use JavaScript string indices. For a fact observed in an image, quote the observation and cite the same immutable attachment and rectangle, using integer edges from 0 to 10000 on each axis. */
   recordWorkNote(input: {
     instructionSequence:number; directive:string; messageSequences:number[]; markdown:string;
-    experiences:{ref:string;parts:{key:string;kind:"condition"|"decision"|"reason"|"exception"|"fact"|"proposal"|"unknown";actor:"user"|"assistant"|"artifact"|"unknown";text:string;search:string;start:number;end:number;choice?:{subject:string;action:string;polarity:"positive"|"negative";value:string};sources:({kind:"message";ref:string;start:number;end:number}|{kind:"artifact";ref:string;version:string;location:string;region?:{left:number;top:number;right:number;bottom:number};start:number;end:number}|{kind:"wiki";ref:string;section:string;dependencies:{note:string;version:string}[]})[]}[];scenes:{term:string;partKeys:string[]}[];topics:{term:string;partKeys:string[]}[]}[];
+    experiences:{ref:string;parts:{key:string;kind:"condition"|"decision"|"reason"|"exception"|"fact"|"proposal"|"unknown";actor:"user"|"assistant"|"artifact"|"unknown";text:string;search:string;start:number;end:number;choice?:{subject:string;action:string;polarity:"positive"|"negative";value:string};sources:({kind:"message";ref:string;start:number;end:number}|{kind:"artifact";ref:string;version:string;location:string;region?:{left:number;top:number;right:number;bottom:number};start:number;end:number}|{kind:"wiki";ref:string;section:string;dependencies:{note:string;version:string}[]}|{kind:"recent";ref:string;note:string;version:string;experience:string;part:string})[]}[];scenes:{term:string;partKeys:string[]}[];topics:{term:string;partKeys:string[]}[]}[];
     attachmentSelectors?:{sequence:number;id:string;version:string;location:string;region?:{left:number;top:number;right:number;bottom:number};observation?:string}[];
     mode?:"withdraw"|"feedback";review?:{section:string;generation:number};correction?:{note:string;baseVersion:string};separate?:boolean;
   }):Promise<unknown>;
   /** Read a prior operation status after reconnecting. */
   workNoteStatus(input:{operation:string}):Promise<unknown>;
-  /** Use a published experience for the current scene and topic. */
+  /** Use the published section and recent notes grounded in the current scene and topic. */
   recallWorkWiki(input:{scenes:string[];topics:string[]}):Promise<unknown>;
   list(input: KnowledgeListInput): Promise<KnowledgeListResult>;
   search(input: KnowledgeSearchInput): Promise<KnowledgeSearchResult>;
