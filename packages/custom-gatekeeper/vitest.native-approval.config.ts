@@ -37,12 +37,8 @@ export default defineConfig({
             className: "InspectableCustomGatekeeper",
             useSQLite: true,
           },
-          NATIVE_ARTICLE_ACCESS: {
-            className: "NativeArticleAccess",
-            useSQLite: true,
-          },
           NATIVE_APPROVAL_OWNER: {
-            className: "NativeApprovalOwner",
+            className: "TestGatekeeperFactory",
             useSQLite: true,
           },
         },
@@ -50,10 +46,7 @@ export default defineConfig({
     }),
   ],
   test: {
-    include: [
-      "__tests__/native-approval.test.ts",
-      "__tests__/gl04-safe-control-capacity.native.test.ts",
-    ],
+    include: ["__tests__/native-approval.test.ts", "__tests__/work-note-roles.native.test.ts"],
     testTimeout: 60_000,
   },
 });

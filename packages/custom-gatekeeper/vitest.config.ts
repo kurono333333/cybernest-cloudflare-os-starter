@@ -8,6 +8,7 @@ export default defineConfig({
     cloudflareTest({
       main: "./__tests__/worker.ts",
       miniflare: {
+        bindings: { CYBERNEST_01_WORK_NOTES_ENABLED: "true" },
         compatibilityDate: "2026-09-04",
         compatibilityFlags: ["allow_irrevocable_stub_storage", "nodejs_compat"],
         durableObjects: {

@@ -19,7 +19,6 @@ export {
   AgentSpawnerGatekeeper,
   GadgetTailLoopback,
   AgentSelfLoopback,
-  TransientStubLoopback,
   ExternalMessageGateway,
 } from "../../../cloudflare-os/packages/workshop-backend/src/server.js";
 
@@ -27,8 +26,8 @@ export {
 export { CustomGatekeeper } from "../src/custom.js";
 export {
   InspectableCustomGatekeeper,
-  NativeApprovalOwner,
-  NativeArticleAccess,
+  TestGatekeeperFactory,
+  TestWorkRole,
   TestKnowledgeAccess,
 } from "./worker.js";
 
@@ -67,6 +66,10 @@ export class NativeBronzeCapability extends WorkerEntrypoint<
     nativeBronzeCapabilityState(this.ctx.props.token).holdNext = true;
   }
 
+  async releaseAssertion(): Promise<void> {
+    nativeBronzeCapabilityState(this.ctx.props.token).waiting = false;
+  }
+
   async assertionState(): Promise<{ count: number; waiting: boolean }> {
     const state = nativeBronzeCapabilityState(this.ctx.props.token);
     return { count: state.assertions, waiting: state.waiting };
@@ -83,7 +86,7 @@ export class NativeBronzeCapability extends WorkerEntrypoint<
       state.holdNext = false;
       state.waiting = true;
       try {
-          await new Promise<void>((resolve) => setTimeout(resolve, 3_000));
+        while (state.waiting) await new Promise<void>((resolve) => setTimeout(resolve, 5));
       } finally {
         state.waiting = false;
       }
@@ -95,20 +98,26 @@ export class NativeBronzeCapability extends WorkerEntrypoint<
       : "cybernest-knowledge-source-read-v1";
   }
 
-  async validateCandidate(_input: unknown): Promise<unknown> {
-    throw new Error("Native Bronze gate test capability cannot validate candidates.");
+  async recallWorkWiki() {
+    return { ok: true, value: { match: null, recent: [] } };
   }
-
-  async apply(): Promise<unknown> {
-    throw new Error("Native Bronze gate test capability cannot write.");
+  async workNoteStatus() {
+    return { ok: true, value: { status: "not_found" } };
   }
-
-  async cancel(): Promise<unknown> {
-    throw new Error("Native Bronze gate test capability cannot cancel.");
+  async saveWorkNote() {
+    throw new Error("Concurrency fixture cannot write a note.");
   }
-
-  async verifySource(): Promise<unknown> {
-    throw new Error("Native Bronze gate test capability cannot read sources.");
+  async verifyWorkWikiUse() {
+    return { ok: true, value: false };
+  }
+  async openWorkNote() {
+    return { ok: true, value: null };
+  }
+  async freezeWorkNote() {
+    throw new Error("Concurrency fixture cannot freeze a note.");
+  }
+  async acknowledgeWorkNote() {
+    throw new Error("Concurrency fixture cannot acknowledge a note.");
   }
 }
 
@@ -131,6 +140,14 @@ const waitForAccountProbeTick = (): Promise<void> =>
 
 /** Test-only Account subclass observes whether a failing local gate resets an in-flight RPC. */
 export class KnowledgeAccountAccess extends ProductKnowledgeAccountAccess {
+  async readMarkerForTest(managerId: string) {
+    return (await this.getAccess()).assertBoundTo(managerId);
+  }
+  async storedTokensForTest(managerId: string) {
+    const { writer, sourceReader } = await this.getBronzeCapabilities(managerId);
+    const token = (cap: unknown) => (cap as { tokenForTest(): Promise<string> }).tokenForTest();
+    return Promise.all([token(writer), token(sourceReader)]);
+  }
   async armCapabilityProbeForTest(managerId: string, token: string): Promise<void> {
     const id = this.ctx.id.toString();
     if (id !== this.ctx.exports.KnowledgeAccountAccess.idFromName(managerId).toString())
@@ -150,11 +167,14 @@ export class KnowledgeAccountAccess extends ProductKnowledgeAccountAccess {
     return { token };
   }
 
-  async capabilityProbeStateForTest(token: string): Promise<Readonly<{
-    armed: boolean;
-    waiting: boolean;
-    completed: boolean;
-  }> | undefined> {
+  async capabilityProbeStateForTest(token: string): Promise<
+    | Readonly<{
+        armed: boolean;
+        waiting: boolean;
+        completed: boolean;
+      }>
+    | undefined
+  > {
     const state = accountProbeStates.get(accountProbeKey(this.ctx.id.toString(), token));
     if (!state) return undefined;
     return { armed: state.armed, waiting: state.waiting, completed: state.completed };
@@ -171,8 +191,8 @@ export class KnowledgeAccountAccess extends ProductKnowledgeAccountAccess {
 
   override async getBronzeCapabilities(managerId: string) {
     const capabilities = await super.getBronzeCapabilities(managerId);
-    const state = [...accountProbeStates.entries()].find(([key, value]) =>
-      key.startsWith(`${this.ctx.id.toString()}:`) && value.armed,
+    const state = [...accountProbeStates.entries()].find(
+      ([key, value]) => key.startsWith(`${this.ctx.id.toString()}:`) && value.armed,
     )?.[1];
     if (state) {
       state.armed = false;

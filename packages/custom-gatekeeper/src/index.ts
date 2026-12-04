@@ -4,7 +4,6 @@ export {
   CustomGatekeeper,
   CustomVerifier,
   GatekeeperVendor,
-  KnowledgeSession,
   describeCustomAccount,
   describeCustomVendor,
 } from "./custom.js";
