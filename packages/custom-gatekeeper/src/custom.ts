@@ -15,7 +15,11 @@ import type {
   VendorDescription,
   ResourceDescription,
 } from "@gadgets/workshop-shared/gatekeeper";
-import { WORK_NOTE_TYPES_CODE } from "./types-code.js";
+import { knowledgeBaseTypes } from "./types-code.js";
+import type { KnowledgeBase } from "./types.js";
+
+export type { KnowledgeBase } from "./types.js";
+
 const CUSTOM_ICON = {
   url:
     "data:image/svg+xml," +
@@ -171,10 +175,15 @@ export function describeCustomAccount(): AccountDescription {
     singleton: { tsType: "KnowledgeBase" },
   };
 }
+// The gatekeeper forwards the private Worker's replies as opaque RPC values.
+type KnowledgeSession = {
+  [Method in keyof KnowledgeBase]: (...args: Parameters<KnowledgeBase[Method]>) => Promise<unknown>;
+};
+
 type WorkNoteAction = (action: "save" | "status" | "wiki", input: unknown) => Promise<unknown>;
 
 @validateRpc()
-class WorkWikiSession extends RpcTarget implements KnowledgeBase {
+class WorkWikiSession extends RpcTarget implements KnowledgeSession {
   #disposed = false;
   readonly #queue: RpcStub<KnowledgeActionQueue>;
   readonly #dispatch: WorkNoteAction;
@@ -367,14 +376,6 @@ export class KnowledgeAccountAccess extends DurableObject<Cloudflare.Env> {
     return { writer, sourceReader };
   }
 
-  #assertManager(managerId: string): void {
-    if (
-      !isManagerId(managerId) ||
-      !this.ctx.id.equals(this.ctx.exports.KnowledgeAccountAccess.idFromName(managerId))
-    )
-      throw new TypeError("Knowledge Bronze role store is bound to another Manager.");
-  }
-
   async #inspectRole(
     capability: KnowledgeBronzeWrite | KnowledgeSourceReader | undefined,
     managerId: string,
@@ -398,7 +399,7 @@ export class KnowledgeAccountAccess extends DurableObject<Cloudflare.Env> {
 @validateRpc()
 export class CustomGatekeeper
   extends DurableObject<Cloudflare.Env, Props>
-  implements Gatekeeper<KnowledgeBase>
+  implements Gatekeeper<KnowledgeSession>
 {
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -420,9 +421,7 @@ export class CustomGatekeeper
     };
   }
   async getTypeScriptTypes(): Promise<string> {
-    return this.env.CYBERNEST_01_WORK_NOTES_ENABLED === "true"
-      ? WORK_NOTE_TYPES_CODE
-      : "interface KnowledgeBase {}";
+    return knowledgeBaseTypes(this.env);
   }
   async getAutoApprovableActions(): Promise<[]> {
     return [];
@@ -655,7 +654,7 @@ export class CustomAccount extends WorkerEntrypoint<Cloudflare.Env> implements G
     const access = this.ctx.exports.KnowledgeAccountAccess.getByName(managerIdValue);
     await access.bindBronzeRoles(managerIdValue, writer, sourceReader);
   }
-  async getSingletonGatekeeperClass(): Promise<DurableObjectClass<Gatekeeper<KnowledgeBase>>> {
+  async getSingletonGatekeeperClass(): Promise<DurableObjectClass<Gatekeeper<KnowledgeSession>>> {
     return this.ctx.exports.CustomGatekeeper({ props: validateProps(this.ctx.props) });
   }
   async getSupportedResources(): Promise<SupportedResource[]> {
@@ -711,80 +710,6 @@ export class GatekeeperVendor extends WorkerEntrypoint<Cloudflare.Env> {
     return [];
   }
   async getTypeScriptTypes(): Promise<string> {
-    return this.env.CYBERNEST_01_WORK_NOTES_ENABLED === "true"
-      ? WORK_NOTE_TYPES_CODE
-      : "interface KnowledgeBase {}";
+    return knowledgeBaseTypes(this.env);
   }
 }
-export type KnowledgeBase = {
-  /** On the owner's explicit request to preserve this work, identify the actual directive and write a Markdown note. Quoted dialogue, drafts and requests to edit an asset do not authorize recording. Ask if the intended scope is unclear. Every substantive passage maps to its original message or immutable artifact. Attribute decisions and reasons to the person who actually said them, including AI proposals and unknown reasons. Offsets use JavaScript string indices. For a fact observed in an image, quote the observation and cite the same immutable attachment and rectangle, using integer edges from 0 to 10000 on each axis. */
-  recordWorkNote(input: {
-    instructionSequence: number;
-    directive: string;
-    messageSequences: number[];
-    markdown: string;
-    experiences: {
-      ref: string;
-      parts: {
-        key: string;
-        kind: "condition" | "decision" | "reason" | "exception" | "fact" | "proposal" | "unknown";
-        actor: "user" | "assistant" | "artifact" | "unknown";
-        text: string;
-        search: string;
-        start: number;
-        end: number;
-        choice?: {
-          subject: string;
-          action: string;
-          polarity: "positive" | "negative";
-          value: string;
-        };
-        sources: (
-          | { kind: "message"; ref: string; start: number; end: number }
-          | {
-              kind: "artifact";
-              ref: string;
-              version: string;
-              location: string;
-              region?: { left: number; top: number; right: number; bottom: number };
-              start: number;
-              end: number;
-            }
-          | {
-              kind: "wiki";
-              ref: string;
-              section: string;
-              dependencies: { note: string; version: string }[];
-              quote?: { note: string; version: string; experience: string; hash: string };
-            }
-          | {
-              kind: "recent";
-              ref: string;
-              note: string;
-              version: string;
-              experience: string;
-              part: string;
-            }
-        )[];
-      }[];
-      scenes: { term: string; partKeys: string[] }[];
-      topics: { term: string; partKeys: string[] }[];
-    }[];
-    attachmentSelectors?: {
-      sequence: number;
-      id: string;
-      version: string;
-      location: string;
-      region?: { left: number; top: number; right: number; bottom: number };
-      observation?: string;
-    }[];
-    mode?: "withdraw" | "feedback";
-    review?: { section: string; generation: number };
-    correction?: { note: string; baseVersion: string };
-    separate?: boolean;
-  }): Promise<unknown>;
-  /** Read a prior operation status after reconnecting. */
-  workNoteStatus(input: { operation: string }): Promise<unknown>;
-  /** Use the published section and recent notes grounded in the current scene and topic. */
-  recallWorkWiki(input: { scenes: string[]; topics: string[] }): Promise<unknown>;
-};

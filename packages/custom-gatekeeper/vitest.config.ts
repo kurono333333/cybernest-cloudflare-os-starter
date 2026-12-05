@@ -3,6 +3,8 @@ import capnwebValidate from "capnweb-validate/vite";
 import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // Preserve the declaration text when Vite follows the Worker's types.txt symlink.
+  resolve: { alias: { "./types.txt": "./types.txt?raw" } },
   plugins: [
     capnwebValidate(),
     cloudflareTest({

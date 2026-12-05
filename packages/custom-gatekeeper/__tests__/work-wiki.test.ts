@@ -1,6 +1,9 @@
+/// <reference types="vite/client" />
+
 import { RpcStub, RpcTarget } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { CustomGatekeeper, GatekeeperVendor, describeCustomAccount } from "../src/custom.js";
+import declaredTypes from "../src/types.d.ts?raw";
 
 function withRollout<T>(prototype: T, enabled: boolean): T {
   return Object.assign(Object.create(prototype as object), {
@@ -15,6 +18,7 @@ describe("Work Wiki agent access", () => {
       const vendor = withRollout(GatekeeperVendor.prototype, enabled);
       const types = await gate.getTypeScriptTypes();
       expect(await vendor.getTypeScriptTypes()).toBe(types);
+      expect(types).toBe(enabled ? declaredTypes : "interface KnowledgeBase {}");
       expect(describeCustomAccount().singleton?.tsType).toBe("KnowledgeBase");
       for (const method of ["recallWorkWiki", "recordWorkNote", "workNoteStatus"]) {
         expect(types.includes(method + "(")).toBe(enabled);

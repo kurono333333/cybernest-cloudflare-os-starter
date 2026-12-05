@@ -263,7 +263,7 @@ export class TestGatekeeperFactory extends DurableObject {
         return null;
       }
       const vendor = workerExports.GatekeeperVendor({});
-      const account = await vendor.createManagerAccount(
+      await vendor.createManagerAccount(
         options.requestedManagerId ?? MANAGER_ID,
         capability as KnowledgeAccess,
       );

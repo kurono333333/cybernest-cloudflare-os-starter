@@ -90,6 +90,7 @@ export class Consumer extends DurableObject {
     if(mode==="/restart")this.ctx.facets.abort("knowledge",new Error("fixture restart"));
     const cls=await account.getSingletonGatekeeperClass();
     const facet=this.ctx.facets.get("knowledge",()=>({class:cls,id:"knowledge"}));
+    if(mode==="/types")return {vendor:await this.env.VENDOR.getTypeScriptTypes(),resource:await facet.getTypeScriptTypes()};
     const queue=new Queue();
     using stub=new RpcStub(queue);
     using session=await facet.startSession(stub);
@@ -107,7 +108,7 @@ test("persisted Wiki roles stay Manager-scoped across Worker update, facet resta
     compatibilityFlags: config.compatibility_flags,
     outboundService: () => new Response("Network forbidden in fixture", { status: 503 }),
   };
-  const options = (coreScript) =>
+  const options = (coreScript, workNotesEnabled = "true") =>
     convertV4MiniflareOptions({
       workers: [
         {
@@ -120,7 +121,7 @@ test("persisted Wiki roles stay Manager-scoped across Worker update, facet resta
         },
         {
           ...common,
-          bindings: { CYBERNEST_01_WORK_NOTES_ENABLED: "true" },
+          bindings: { CYBERNEST_01_WORK_NOTES_ENABLED: workNotesEnabled },
           name: "custom",
           script: custom.outputFiles[0].text,
           durableObjects: Object.fromEntries(
@@ -163,6 +164,8 @@ test("persisted Wiki roles stay Manager-scoped across Worker update, facet resta
       );
     };
     check(await call("/wiki"), managerA, "initial", true);
+    const declared = await readFile(new URL("../src/types.d.ts", import.meta.url), "utf8");
+    assert.deepEqual(await call("/types"), { vendor: declared, resource: declared });
     check(await call("/restart"), managerA, "initial", false);
     assert.deepEqual(await call("/foreign"), { denied: true, binding: "bound" });
     check(await call("/wiki", managerB), managerB, "initial", true);
@@ -172,6 +175,9 @@ test("persisted Wiki roles stay Manager-scoped across Worker update, facet resta
     assert.deepEqual(await call("/legacy"), { binding: "legacy", denied: true });
     check(await call("/wiki"), managerA, "updated", true);
     check(await call("/restart"), managerA, "updated", false);
+    await mf.setOptions(options(coreFixture("updated"), "false"));
+    const disabled = "interface KnowledgeBase {}";
+    assert.deepEqual(await call("/types"), { vendor: disabled, resource: disabled });
   } finally {
     await mf.dispose();
   }
