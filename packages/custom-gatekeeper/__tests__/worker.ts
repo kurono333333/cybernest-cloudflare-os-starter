@@ -51,6 +51,8 @@ export class TestKnowledgeAccess extends WorkerEntrypoint<Cloudflare.Env, Access
 type Scenario =
   | "normal"
   | "denied"
+  | "quota"
+  | "reference"
   | "bad-wiki"
   | "saved"
   | "pending"
@@ -90,7 +92,7 @@ export class TestWorkRole extends WorkerEntrypoint<Cloudflare.Env, RoleProps> {
     return {
       ok: true,
       value: {
-        match: { section: "editing", text: "grounded passage", generation: 1, source },
+        match: { section: "editing", ...(this.ctx.props.scenario === "reference" ? {} : {text: "grounded passage"}), generation: 1, source },
         recent: [],
       },
     };
@@ -106,6 +108,7 @@ export class TestWorkRole extends WorkerEntrypoint<Cloudflare.Env, RoleProps> {
   async saveWorkNote() {
     const { token, scenario } = this.ctx.props;
     events.get(token)?.push("save");
+    if (scenario === "quota") return {ok: false, code: "quota_exceeded"};
     readings.set(token, true);
     if (scenario === "lost-reply") throw new Error("acknowledgement interrupted");
     return receipt;
@@ -115,9 +118,10 @@ export class TestWorkRole extends WorkerEntrypoint<Cloudflare.Env, RoleProps> {
     events.get(token)?.push("freeze:" + workspace + ":" + chat);
     return scenario === "withdraw"
       ? { mode: "withdraw", note: "note", baseVersion: "v1", operation: "fixture-op" }
-      : { operation: "fixture-op" };
+      : { operation: "fixture-op", note: "note", version: "v1" };
   }
-  async acknowledgeWorkNote(workspace: string, chat: number, operation: string) {
+  async acknowledgeWorkNote(workspace: string, chat: number, operation: string, outcome: {failure?: string}) {
+    if (outcome.failure) { events.get(this.ctx.props.token)?.push("rejected:" + outcome.failure); return; }
     events.get(this.ctx.props.token)?.push("ack:" + workspace + ":" + chat + ":" + operation);
   }
   async verifyWorkWikiUse() {
@@ -291,8 +295,8 @@ export class TestGatekeeperFactory extends DurableObject {
     const marker = ex.TestKnowledgeAccess({ props: { managerId, token } });
     const account = await ex.GatekeeperVendor({}).createManagerAccount(managerId, marker);
     const store = ex.KnowledgeAccountAccess.getByName(managerId);
-    const role = (role: "writer" | "source", manager: string) =>
-      ex.TestWorkRole({ props: { managerId: manager, role, token, scenario } });
+    const role = (kind: "writer" | "source", manager: string) =>
+      ex.TestWorkRole({ props: { managerId: manager, role: kind, token, scenario } });
     let session: (KnowledgeBase & Disposable) | undefined;
     const queue = new RpcStub(new Queue(token, scenario === "denied"));
     let value: unknown = null,

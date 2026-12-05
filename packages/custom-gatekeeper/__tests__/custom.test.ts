@@ -121,6 +121,16 @@ describe("Owner's work notes and Wiki in a real Gatekeeper session", () => {
       "ack:w:7:fixture-op",
     ]);
   });
+  it("records a definitive capacity refusal against the frozen OS draft", async () => {
+    const result = await factory().runSession("save", "quota");
+    expect(result.value).toMatchObject({receipt: {ok: false, code: "quota_exceeded"}});
+    expect(result.events).toEqual(["freeze:w:7", "status", "save", "rejected:quota_exceeded"]);
+  });
+  it("tracks a Wiki citation that contains only its source", async () => {
+    const result = await factory().runSession("wiki", "reference");
+    expect(result.error).toBeNull();
+    expect(result.events).toEqual(["authorize", "read", "remember:note"]);
+  });
   it("requires the owner's confirmation before a withdrawal", async () => {
     const result = await factory().runSession("save", "withdraw");
     expect(result.value).toMatchObject({ status: "awaiting_owner_confirmation" });
