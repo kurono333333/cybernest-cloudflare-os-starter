@@ -15,6 +15,7 @@ import type {
   VendorDescription,
   ResourceDescription,
 } from "@gadgets/workshop-shared/gatekeeper";
+import { workNoteSettlement, type WorkNoteFailure, type WorkNoteSettlement } from "@gadgets/workshop-shared/api";
 import { knowledgeBaseTypes } from "./types-code.js";
 import type { KnowledgeBase } from "./types.js";
 
@@ -59,6 +60,8 @@ export type KnowledgeSourceReader = {
   ): Promise<{
     operation: string;
     note?: string;
+    version?: string;
+    failure?: WorkNoteFailure;
     baseVersion?: string | null;
     mode?: "withdraw" | "feedback";
     receipt?: { note: string; version: string; generation: number };
@@ -67,7 +70,7 @@ export type KnowledgeSourceReader = {
     workspace: string,
     chat: number,
     operation: string,
-    receipt: { note: string; version: string; generation: number },
+    receipt: WorkNoteSettlement,
   ): Promise<void>;
 };
 export type KnowledgeBronzeRoles = Readonly<{
@@ -112,7 +115,7 @@ async function workWikiUses(query: unknown, envelope: unknown): Promise<WorkWiki
     if (
       !["note", "version", "experience", "url"].every((k) => typeof source[k] === "string") ||
       !(
-        (typeof item.section === "string" && typeof item.text === "string") ||
+        (typeof item.section === "string" && (item.text === undefined || typeof item.text === "string")) ||
         (item.status === "未整理" && Array.isArray(item.parts))
       )
     )
@@ -177,6 +180,17 @@ export function describeCustomAccount(): AccountDescription {
     singleton: { tsType: "KnowledgeBase" },
   };
 }
+// A receipt lookup is always first. Only callers with an authorized frozen draft can deliver it.
+async function resolveWorkNoteReceipt(writer: KnowledgeBronzeWrite, operation: string, draft?: unknown): Promise<unknown> {
+  if (!writer.workNoteStatus || !writer.saveWorkNote) throw err("dependency_unavailable");
+  const prior = await writer.workNoteStatus({operation});
+  if (!rec(prior) || prior.ok !== true || !rec(prior.value)) throw err("result_unknown");
+  if (draft !== undefined && (prior.value.status === "not_found" || prior.value.status === "pending")) {
+    return writer.saveWorkNote(draft);
+  }
+  return prior;
+}
+
 // The gatekeeper forwards the private Worker's replies as opaque RPC values.
 type KnowledgeSession = {
   [Method in keyof KnowledgeBase]: (...args: Parameters<KnowledgeBase[Method]>) => Promise<unknown>;
@@ -469,6 +483,7 @@ export class CustomGatekeeper
           throw err("dependency_unavailable");
         const workspace = await queue.getWorkspaceId();
         const draft = await sourceReader.freezeWorkNote(workspace, chat, input);
+        if (draft.failure) return {operation: draft.operation, receipt: {ok: false, code: draft.failure}};
         if (draft.mode === "withdraw" && !draft.receipt) {
           if (!draft.note || !draft.baseVersion) throw err("invalid_input");
           const params = new URLSearchParams({
@@ -488,30 +503,9 @@ export class CustomGatekeeper
               params.toString(),
           };
         }
-        const prior: unknown = await writer.workNoteStatus({ operation: draft.operation });
-        if (!rec(prior) || prior.ok !== true || !rec(prior.value)) throw err("result_unknown");
-        const receipt: unknown =
-          prior.value.status === "not_found" || prior.value.status === "pending"
-            ? draft.receipt
-              ? prior
-              : await writer.saveWorkNote(draft)
-            : prior;
-        if (
-          rec(receipt) &&
-          receipt.ok === true &&
-          rec(receipt.value) &&
-          receipt.value.status === "saved" &&
-          typeof receipt.value.note === "string" &&
-          typeof receipt.value.version === "string" &&
-          typeof receipt.value.generation === "number"
-        ) {
-          const { note, version, generation } = receipt.value;
-          await sourceReader.acknowledgeWorkNote(workspace, chat, draft.operation, {
-            note,
-            version,
-            generation,
-          });
-        }
+        const receipt = await resolveWorkNoteReceipt(writer, draft.operation, draft.receipt ? undefined : draft);
+        const settlement = workNoteSettlement(receipt, draft.receipt ?? draft);
+        if (settlement) await sourceReader.acknowledgeWorkNote(workspace, chat, draft.operation, settlement);
         return { operation: draft.operation, receipt };
       };
       return new WorkWikiSession(queue, workNotes);
@@ -593,6 +587,20 @@ export class CustomAccount extends WorkerEntrypoint<Cloudflare.Env> implements G
     );
     return contract === KNOWLEDGE_READ_CONTRACT ? "bound" : "incompatible";
   }
+  @skipRpcValidation() async resumeOwnerWorkNote(managerId: string, draft: unknown): Promise<unknown> {
+    if (validateProps(this.ctx.props).managerId !== managerId) throw err("permission_denied");
+    if (!rec(draft) || typeof draft.operation !== "string" || draft.mode === "withdraw") throw err("invalid_input");
+    const { writer } = await this.ctx.exports.KnowledgeAccountAccess.getByName(managerId).getBronzeCapabilities(managerId);
+    return resolveWorkNoteReceipt(writer, draft.operation, draft);
+  }
+
+  @skipRpcValidation() async readOwnerWorkNoteStatus(managerId: string, operation: string): Promise<unknown> {
+    if (validateProps(this.ctx.props).managerId !== managerId) throw err("permission_denied");
+    const { writer } = await this.ctx.exports.KnowledgeAccountAccess.getByName(managerId).getBronzeCapabilities(managerId);
+    if (!writer.workNoteStatus) throw err("dependency_unavailable");
+    return writer.workNoteStatus({ operation });
+  }
+
   @skipRpcValidation() async checkOwnerWorkWiki(
     managerId: string,
     use: WorkWikiUse,
@@ -623,13 +631,7 @@ export class CustomAccount extends WorkerEntrypoint<Cloudflare.Env> implements G
       await this.ctx.exports.KnowledgeAccountAccess.getByName(managerId).getBronzeCapabilities(
         managerId,
       );
-    if (!writer.workNoteStatus || !writer.saveWorkNote) throw err("dependency_unavailable");
-    const prior: unknown = await writer.workNoteStatus({ operation: draft.operation });
-    if (!rec(prior) || prior.ok !== true || !rec(prior.value)) throw err("result_unknown");
-    return confirmed === true &&
-      (prior.value.status === "not_found" || prior.value.status === "pending")
-      ? writer.saveWorkNote(draft)
-      : prior;
+    return resolveWorkNoteReceipt(writer, draft.operation, confirmed === true ? draft : undefined);
   }
 
   @skipRpcValidation() async openOwnerWorkNote(

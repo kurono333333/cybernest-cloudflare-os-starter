@@ -60,7 +60,7 @@ type NoteReceipt = {
 
 type WikiSource = { note: string; version: string; experience: string; url: string };
 type WikiRecall = {
-  match: { text: string; section: string; generation: number; source: WikiSource } | null;
+  match: { text?: string; section: string; generation: number; source: WikiSource } | null;
   recent: {
     status: "未整理";
     text?: string;
@@ -94,7 +94,8 @@ export interface KnowledgeBase {
   /**
    * Read the published section and recent notes for the current scene and topic. Use recent notes even
    * when match is null. Preserve conditions and attribution. Pass the source URL to the owner.
-   * When quoting a recent part, cite its original note, version, experience, part key and ref.
+   * A long Wiki passage may yield only its source. When quoting a recent part, cite its original
+   * note, version, experience, part key and ref.
    */
   recallWorkWiki(input: { scenes: string[]; topics: string[] }): Promise<NoteResult<WikiRecall>>;
 }
