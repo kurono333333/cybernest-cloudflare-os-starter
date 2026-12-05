@@ -150,7 +150,9 @@ const sha256Hex = async (value: Uint8Array): Promise<string> => {
   const digest = await crypto.subtle.digest("SHA-256", Uint8Array.from(value));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 };
+const PRIVATE_WORK_NOTES = "private-work-notes";
 const observation = (title: string, description: string) => ({
+  subresources: [PRIVATE_WORK_NOTES],
   title,
   description,
   containsRestrictedData: true,
@@ -545,6 +547,17 @@ export class CustomGatekeeper
     throw new Error("Knowledge Base is private to its Manager.");
   }
   async removeObserver() {}
+  /** Owner access comes from the Manager-bound session. Collaborators cannot read its notes. */
+  async verifyObserverAccess(
+    _observers: { id: string; verifier: Fetcher<GatekeeperUserVerifier> }[],
+    _subresources: string[],
+  ): Promise<{ allowedObserverIds: string[] }> {
+    return { allowedObserverIds: [] };
+  }
+  /** Reads made before subresource tracking were private to the same Manager. */
+  async getHistoricalSubresources(): Promise<string[]> {
+    return [PRIVATE_WORK_NOTES];
+  }
   async revertAction() {
     throw err("invalid_input");
   }
@@ -666,7 +679,7 @@ export class CustomAccount extends WorkerEntrypoint<Cloudflare.Env> implements G
   startResourceConfigurator(): Promise<ResourceConfiguratorFrame> {
     throw new Error("Knowledge Base has no URL-addressed resources.");
   }
-  async ensureResources() {
+  async ensureResources(_resourceTypeIds: string[]): Promise<{ url?: string }> {
     return {};
   }
   async revoke() {}

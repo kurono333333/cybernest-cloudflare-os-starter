@@ -155,8 +155,8 @@ test("persisted Wiki roles stay Manager-scoped across Worker update, facet resta
       assert.equal(out.result.value.match.text, "Wiki " + label + " " + id);
       assert.equal(out.result.value.match.source.note, id);
       assert.deepEqual(
-        out.observations.map((o) => [o.containsRestrictedData, o.ownerInvitesOnly]),
-        [[true, true]],
+        out.observations.map((o) => [o.containsRestrictedData, o.ownerInvitesOnly, o.subresources]),
+        [[true, true, ["private-work-notes"]]],
       );
       assert.deepEqual(
         out.uses.map((use) => use.material.source.note),

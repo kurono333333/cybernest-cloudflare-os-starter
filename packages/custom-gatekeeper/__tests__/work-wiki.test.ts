@@ -33,6 +33,12 @@ describe("Work Wiki agent access", () => {
           /invalid_input/,
         );
         await expect(gate.addObserver("other", stub as never)).rejects.toThrow(/private/i);
+        const history = await gate.getHistoricalSubresources();
+        expect(history).toEqual(["private-work-notes"]);
+        const observer = { id: "other", verifier: stub as never };
+        await expect(gate.verifyObserverAccess([observer], history)).resolves.toEqual({
+          allowedObserverIds: [],
+        });
       } finally {
         stub[Symbol.dispose]();
       }
