@@ -10,8 +10,8 @@
 
 <p align="center">
   <a href="https://developers.cloudflare.com/workers/"><img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers-F6821F?logo=cloudflare&logoColor=white"></a>
-  <a href="https://nodejs.org/"><img alt="Node.js 24.19+" src="https://img.shields.io/badge/Node.js-24.19+-5FA04E?logo=nodedotjs&logoColor=white"></a>
-  <a href="https://pnpm.io/"><img alt="pnpm 11.17" src="https://img.shields.io/badge/pnpm-11.17-F69220?logo=pnpm&logoColor=white"></a>
+  <a href="https://nodejs.org/"><img alt="Node.js 24.22+ (24.x) or 26.12+ (26.x)" src="https://img.shields.io/badge/Node.js-24.22%2B_(24.x)_or_26.12%2B_(26.x)-5FA04E?logo=nodedotjs&logoColor=white"></a>
+  <a href="https://pnpm.io/"><img alt="pnpm 11.28.7" src="https://img.shields.io/badge/pnpm-11.28.7-F69220?logo=pnpm&logoColor=white"></a>
   <a href="https://www.typescriptlang.org/"><img alt="TypeScript 7" src="https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white"></a>
   <a href="https://github.com/cloudflare/cloudflare-os"><img alt="Cloudflare OS upstream" src="https://img.shields.io/badge/upstream-Cloudflare_OS-24292F?logo=github"></a>
 </p>
@@ -19,11 +19,11 @@
 > [!IMPORTANT]
 > Cloudflare OS is early-access software. Pin upstream releases, review changes, and verify the trust boundary before every production upgrade.
 
-> **Cybernest migration:** this checkout retains its Cybernest-owned `packages/custom-gatekeeper`, but the current `deployment.jsonc` does not yet meet this Starter's router and Access requirements. `pnpm cf-os check` stops during local validation, before reading the Cloudflare account; this checkout is not ready to deploy.
+> This checkout includes the Cybernest-owned `packages/custom-gatekeeper`. Run `pnpm cf-os check` to build and dry-run the Workers configured in `deployment.jsonc`.
 
 ## Quick start
 
-With [Node.js 24.19 or newer](https://nodejs.org/) and [pnpm 11.17](https://pnpm.io/installation) installed:
+Use Node.js 26.13.1 and pnpm 11.28.7 for development. The Starter also supports stable releases in the 24.x line from 24.22.0 and in the 26.x line from 26.12.0. [Node.js downloads](https://nodejs.org/) · [Install pnpm](https://pnpm.io/installation)
 
 ```sh
 npx cf-os init my-os
@@ -65,7 +65,7 @@ Anything past that needs your own code or settings, which is what this repositor
 
 ### 1. Prepare the workspace
 
-Install [Node.js 24.19 or newer](https://nodejs.org/) (the `cf-os` CLI is TypeScript run directly by `node`) and [pnpm 11.17](https://pnpm.io/installation), then create the project:
+Install the Node.js and pnpm versions described above, then create the project. [Quick start](#quick-start)
 
 ```sh
 npx cf-os init my-os

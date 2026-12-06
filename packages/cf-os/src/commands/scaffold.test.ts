@@ -43,7 +43,7 @@ type Replies = Record<string, { status?: number; stdout?: string; error?: boolea
  * standing in for `spawn` covers them too. A successful `git clone` lays out what a clone of the starter
  * would -- `.git`, `deployment.jsonc`, the CLI's own entry -- so later steps see a real project.
  */
-function recording(replies: Replies = {}, nodeVersion = "24.19.0") {
+function recording(replies: Replies = {}, nodeVersion = "26.13.1") {
   const ran: Ran[] = [];
   const configured: { entry: string; argv: string[]; cwd: string }[] = [];
   const deps: ScaffoldDeps = {
@@ -289,9 +289,29 @@ test("reports every missing tool with its fix, and clones nothing", async (t) =>
   assert.equal(code, 1);
   assert.deepEqual(commands(), ["git --version", "pnpm --version"]);
   assert.match(stderr(), /git is not installed/);
-  assert.match(stderr(), /Node 24\.19 or later is required; this is 22\.12\.0/);
+  assert.match(stderr(), /Node 24\.22\.0 or later in 24\.x, or 26\.12\.0 or later in 26\.x, is required\. Found 22\.12\.0/);
   assert.match(stderr(), /pnpm is not installed\. Run `corepack enable`/);
 });
+
+for (const [version, supported] of [
+  ["22.23.0", false],
+  ["24.21.9", false],
+  ["24.22.0", true],
+  ["24.23.1", true],
+  ["25.0.0", false],
+  ["26.11.9", false],
+  ["26.12.0", true],
+  ["26.13.1", true],
+  ["26.13.1-rc.1", false],
+  ["27.0.0", false],
+] as const) {
+  test(`Node ${version} ${supported ? "can create a project" : "stops before cloning"}`, async (t) => {
+    const { code, commands, stderr } = await scaffolding(t, { nodeVersion: version });
+    assert.equal(code, supported ? 0 : 1);
+    assert.equal(commands().some((command) => command.startsWith("git clone ")), supported);
+    if (!supported) assert.ok(stderr().includes(version), stderr());
+  });
+}
 
 test("refuses the wrong pnpm major", async (t) => {
   const { code, stderr } = await scaffolding(t, { replies: { "pnpm --version": { stdout: "10.4.1\n" } } });
@@ -577,7 +597,7 @@ test("against git: a project just scaffolded is a clean checkout, so its init mo
   const projectLog: string[] = [];
   const projectState: string[] = [];
   const deps: ScaffoldDeps = {
-    nodeVersion: "24.19.0",
+    nodeVersion: "24.22.0",
     spawn: (command, args, { cwd }) => tool(command, args, cwd),
     capture: async (command, args, { cwd }) => tool(command, args, cwd),
     // The new project's own `cf-os init`, in this process: its dispatcher's parse, then the command.

@@ -48,9 +48,6 @@ export const UPSTREAM = "https://github.com/cloudflare/cloudflare-os";
 /** The directory offered when none is given. */
 export const DEFAULT_DIR = "cloudflare-os";
 
-/** The oldest Node the starter supports: its `engines`. */
-const MIN_NODE: [number, number] = [24, 19];
-
 /** The pnpm major the starter's `packageManager` pins. */
 const PNPM_MAJOR = 11;
 
@@ -95,6 +92,15 @@ function targetProblem(target: string, takeOver?: TakeOverCommand): string | und
   return `${target} is not empty. Pick a new directory, or an empty one.`;
 }
 
+/** The stable release lines supported by the starter and its cf CLI. */
+function supportsNode(version: string): boolean {
+  const release = /^(\d+)\.(\d+)\.\d+(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
+  if (!release) return false;
+  const major = Number(release[1]);
+  const minor = Number(release[2]);
+  return (major === 24 && minor >= 22) || (major === 26 && minor >= 12);
+}
+
 /** Each missing or outdated tool, with its fix. */
 export function preflight(cwd: string, deps: ScaffoldDeps): string[] {
   const problems: string[] = [];
@@ -102,10 +108,9 @@ export function preflight(cwd: string, deps: ScaffoldDeps): string[] {
   if (git.error || git.status !== 0) {
     problems.push("git is not installed. Install it: https://git-scm.com/downloads");
   }
-  const [major = 0, minor = 0] = deps.nodeVersion.split(".").map(Number);
-  if (major < MIN_NODE[0] || major === MIN_NODE[0] && minor < MIN_NODE[1]) {
-    problems.push(`Node ${MIN_NODE.join(".")} or later is required; this is ${deps.nodeVersion}. ` +
-      "Install it: https://nodejs.org");
+  if (!supportsNode(deps.nodeVersion)) {
+    problems.push(`Node 24.22.0 or later in 24.x, or 26.12.0 or later in 26.x, is required. Found ${deps.nodeVersion}. ` +
+      "Install Node.js from https://nodejs.org.");
   }
   const pnpm = deps.spawn("pnpm", ["--version"], { cwd, capture: true });
   if (pnpm.error || pnpm.status !== 0) {

@@ -34,7 +34,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7.1.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
           cache: pnpm
 
       # Its postinstall, `cf-os install`, installs the submodule's own workspace.

@@ -17,7 +17,7 @@
   ],
   "type": "module",
   "engines": {
-    "node": ">=24.19.0"
+    "node": "^24.22.0 || ^26.12.0"
   },
   "bin": {
     "cf-os": "./src/main.ts"
@@ -41,7 +41,7 @@
   "devDependencies": {
     "@gadgets/scripts": "link:../../cloudflare-os/scripts",
     "@types/node": "26.1.0",
-    "cf": "1.0.0-beta.19",
+    "cf": "1.0.0-rc.7",
     "jsonc-parser": "^3.3.1",
     "typescript": "catalog:"
   }
