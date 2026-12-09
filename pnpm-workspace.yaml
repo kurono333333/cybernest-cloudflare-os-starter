@@ -69,6 +69,11 @@ optimisticRepeatInstall: false
 minimumReleaseAge: 1440
 
 minimumReleaseAgeExclude:
+  - "@cloudflare/config@1.0.0"
+  - "@cloudflare/runtime-types@1.0.0"
+  - "@cloudflare/build-output-utils@1.0.0"
+  - "@cloudflare/workers-types@5.20261207.1"
+  - "miniflare@5.20261207.0"
   - capnweb
   - capnweb-validate
   - workerd

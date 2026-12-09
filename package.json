@@ -25,7 +25,7 @@
     "@cloudflare/vitest-plugin": "catalog:",
     "cf-os": "workspace:*",
     "@types/node": "26.1.0",
-    "cf": "1.0.0-rc.7",
+    "cf": "1.0.0",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:",
